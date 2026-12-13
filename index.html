@@ -217,7 +217,7 @@ html[data-winter-ended],html[data-winter-ended] body{height:100%;overflow:hidden
  const now=()=>Math.max(Date.now(),serverTime+(performance.now()-sampledAt))
  const beginVisits=(()=>{try{return (// Inlined only into a configured public build. All snapshots are cumulative,
 // so reordering and retrying one sequence cannot add a second visit.
-function setupVisits({url,proof,local},now,end){
+function setupVisits({url,backup='',proof,local},now,end){
  const $=id=>document.getElementById(id)
  const prefix='winter-letters-2026-'
  const deviceKey=prefix+'visitor',disabledKey=prefix+'opt-out',ownerKey=prefix+'owner'
@@ -251,6 +251,10 @@ function setupVisits({url,proof,local},now,end){
   clearInterval(beat)
  }
  function stop(){
+  generation++
+  if(owner||disabled||gpc()||invalidated||closed){
+   try{storage?.removeItem(backlog)}catch{}
+  }
   freezeClock()
   clearTimeout(flush);clearTimeout(retry)
   for(const c of inFlight)c.abort()
@@ -299,8 +303,14 @@ function setupVisits({url,proof,local},now,end){
    if(!visitor){
     // Serialize two fresh tabs where Web Locks are available. Otherwise let
     // concurrent writes settle and adopt the stored winner before sending.
-    if(navigator.locks?.request)await navigator.locks.request(deviceKey,chooseId)
-    else {chooseId();await new Promise(resolve=>setTimeout(resolve,65))}
+    let locked=false
+    try{
+     if(navigator.locks?.request){
+      await navigator.locks.request(deviceKey,chooseId)
+      locked=true
+     }
+    }catch{/* A WebView may expose locks but reject the request. */}
+    if(!locked){chooseId();await new Promise(resolve=>setTimeout(resolve,65))}
     if(!allowed()||!visible())return
     visitor=storage.getItem(deviceKey)
     if(!/^[0-9a-f]{32}$/.test(visitor||''))throw Error('storage unavailable')
@@ -317,27 +327,94 @@ function setupVisits({url,proof,local},now,end){
   freezeClock()
   send()
  }
+ const mirror=backup&&new URL(backup).origin===location.origin
+ const targets=mirror?[backup]:backup?[url,backup]:[url]
+ let preferred=targets[0],sent=false,deliveryNote='',generation=0
+ const backlog=prefix+'pending'
+ function pending(){
+  try{
+   const items=JSON.parse(storage.getItem(backlog)||'[]'),stamp=now()
+   return items.filter(x=>x.stamp<=stamp&&stamp-x.stamp<3600000&&
+     Math.floor((stamp+28800000)/86400000)===Math.floor((x.stamp+28800000)/86400000)&&
+     x.packet.visitor===visitor&&x.packet.active===0).slice(-5)
+  }catch{return []}
+ }
+ function remember(packet,remove=false){
+  try{
+   const items=pending().filter(x=>x.packet.session!==packet.session||x.packet.seq>packet.seq)
+   if(!remove&&!items.some(x=>x.packet.session===packet.session))items.push({stamp:now(),packet})
+   if(items.length)storage.setItem(backlog,JSON.stringify(items.slice(-5)))
+   else storage.removeItem(backlog)
+  }catch{}
+ }
+ // The same session + sequence is safe to send to either route. Only a 204
+ // acknowledges the write. A captive portal or an HTML error page never does.
+ async function transmit(packet){
+  const version=generation
+  const eligible=()=>allowed()&&version===generation&&currentId()
+  async function request(target){
+   if(!eligible())return false
+   const c=typeof AbortController==='function'?new AbortController():null
+   if(c)inFlight.add(c)
+   let timeout
+   try{
+    const res=await Promise.race([
+     fetch(target,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(packet),
+       keepalive:true,credentials:'omit',referrerPolicy:mirror?'origin':'no-referrer',redirect:'error',signal:c?.signal}),
+     new Promise(resolve=>{timeout=setTimeout(()=>{c?.abort();resolve(null)},6200)})
+    ])
+    if(res?.status!==204||!eligible())return false
+    preferred=target
+    return true
+   }catch{return false}
+   finally{clearTimeout(timeout);if(c)inFlight.delete(c)}
+  }
+  const other=targets.find(t=>t!==preferred)
+  const first=request(preferred)
+  if(!other)return first
+  let timer
+  const result=await Promise.race([first,new Promise(resolve=>{
+   timer=setTimeout(()=>resolve(null),packet.active?1000:0)
+  })])
+  clearTimeout(timer)
+  if(result||!eligible())return result
+  const second=request(other)
+  if(result===false)return second
+  // A slow response may finish after the other path has started.
+  return new Promise(resolve=>{
+   let left=2
+   for(const task of [first,second])task.then(ok=>{if(ok||!--left)resolve(ok)})
+  })
+ }
+ function replay(){
+  if(!visitor||!allowed())return
+  for(const {packet} of pending()){
+   if(packet.session!==session)transmit(packet).then(ok=>{if(ok)remember(packet,true)})
+  }
+ }
  function send(){
   clearTimeout(flush);clearTimeout(retry)
   if(!allowed()||!visitor||!currentId())return
   const active=Number(since!==null&&visible())
   const seconds=Math.max(0,Math.floor((elapsed+(since===null?0:performance.now()-since))/1000))
   const packet={v:1,visitor,session,seq:++seq,seconds,active,flags,shapes}
+  if(!active)remember(packet)
+  const version=generation
+  const valid=()=>allowed()&&generation===version&&packet.seq===seq&&currentId()
   async function deliver(attempt){
-   if(!allowed()||packet.seq!==seq||!currentId())return
-   const controller=new AbortController()
-   inFlight.add(controller)
-   const timeout=setTimeout(()=>controller.abort(),8500)
-   try{
-    const response=await fetch(url,{
-     method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(packet),
-     keepalive:true,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:controller.signal
-    })
-    if(response.ok||response.status<500&&![408,429].includes(response.status))return
-   }catch{/* Ignore blocked network requests. The experience works independently. */}
-   finally{clearTimeout(timeout);inFlight.delete(controller)}
-   if(allowed()&&packet.seq===seq&&attempt<2)
-    retry=setTimeout(()=>deliver(attempt+1),attempt?4200:1200)
+   if(!valid())return
+   const ok=await transmit(packet)
+   if(!valid())return
+   if(ok){
+    if(!active)remember(packet,true)
+    if(!sent)replay()
+    sent=true
+    deliveryNote='本次访问已同步。'
+   }else{
+    deliveryNote=sent?'本次访问已记录，后续互动正在重试。':'暂时连不上统计服务，正在重试。'
+    if(attempt<2)retry=setTimeout(()=>deliver(attempt+1),attempt?4200:1200)
+   }
+   updateUI()
   }
   deliver(0)
  }
@@ -350,7 +427,7 @@ function setupVisits({url,proof,local},now,end){
  }
  function watch(){
   const dream=$('dreamLayer'),letter=$('letter'),gift=$('surprise'),play=$('skyPlay')
-  let art=dream.dataset.art
+  let art=dream?.dataset.art
   observer=new MutationObserver(changes=>{
    for(const {target} of changes){
     if(target===letter&&letter.open)record(2)
@@ -362,10 +439,10 @@ function setupVisits({url,proof,local},now,end){
     }
    }
   })
-  observer.observe(dream,{attributeFilter:['data-art']})
+  if(dream)observer.observe(dream,{attributeFilter:['data-art']})
   for(const el of [letter,gift])observer.observe(el,{attributeFilter:['open']})
   // Explicitly tapping the already selected sculpture is intentional too.
-  $('skyMenu').addEventListener('click',e=>{
+  $('skyMenu')?.addEventListener('click',e=>{
    const k=e.target.closest('[data-sculpt]')?.dataset.sculpt
    if(k!==undefined&&k!=='7'&&dream.dataset.art===k)record(0,1<<Number(k))
   })
@@ -375,12 +452,19 @@ function setupVisits({url,proof,local},now,end){
   })
  }
  function privacy(){
-  const utility=$('utility')
+  const utility=document.body.classList.contains('dream')&&$('utility')
   const button=document.createElement('button')
   button.id='visitPrivacy';button.type='button'
   button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5Z"/><path d="m8.5 11.5 2.5 2.4 4.5-5"/></svg><span>隐私设置</span>'
-  utility.insertBefore(button,utility.querySelector('.tints'))
-  utility.style.maxHeight='calc(100% - 90px)';utility.style.overflowY='auto'
+  if(utility){
+   utility.insertBefore(button,utility.querySelector('.tints'))
+   utility.style.maxHeight='calc(100% - 90px)';utility.style.overflowY='auto'
+  }else{
+   // WebGL fallback opens the album instead of building the 3D toolbar.
+   button.style.cssText='display:inline-flex;align-items:center;gap:6px;margin:10px 8px;padding:9px 12px;border:1px solid #efd79780;border-radius:20px'
+   button.querySelector('svg').style.cssText='width:18px;height:18px;stroke:currentColor;stroke-width:1.7;fill:none'
+   $('all')?.append(button)
+  }
   const panel=document.createElement('dialog')
   panel.id='visitDialog';panel.className='panel';panel.setAttribute('aria-labelledby','visitTitle')
   panel.style.cssText='width:min(92vw,436px);padding:28px;line-height:1.75'
@@ -403,7 +487,7 @@ function setupVisits({url,proof,local},now,end){
    const track=toggle.querySelector('i')
    track.style.background=on?'var(--gold)':'#8c9ebb'
    track.style.justifyContent=on?'flex-end':'flex-start'
-   $('visitNote').textContent=why
+   $('visitNote').textContent=why||(on?(deliveryNote||'正在确认本次访问。'):'已停止匿名统计。')
   }
   toggle.onclick=()=>{
    if(!storage||!open())return
@@ -414,9 +498,10 @@ function setupVisits({url,proof,local},now,end){
    }catch{storage=null}
    refresh()
   }
-  button.onclick=()=>{utility.hidden=true;updateUI();panel.showModal()}
+  button.onclick=()=>{if(utility)utility.hidden=true;updateUI();panel.showModal()}
   panel.querySelector('.gold').onclick=()=>panel.close()
-  panel.onclose=()=>{if(open())$('skyMore').focus()}
+  panel.onclose=()=>{if(open())(utility?$('skyMore'):button)?.focus()}
+  updateUI()
  }
  if(!local&&(location.protocol!=='https:'||/^(127\.|localhost\.?$|\[::1\]$)/.test(location.hostname)))return
  if(open())readSettings()
@@ -427,31 +512,36 @@ function setupVisits({url,proof,local},now,end){
   closed=true;stop();observer?.disconnect()
   window.removeEventListener('hashchange',ownerLink)
  },{once:true})
- return function mounted(){
+ function mountControls(){
   if(!open())return
-  // Module "load" can precede the edition manifest's top-level await.
-  if(!$('utility')||!document.body.classList.contains('dream')){
-   if(!$('loading'))observer?.disconnect()
-   else if(!observer){
-    observer=new MutationObserver(mounted)
+  // Bind controls only after the main module has chosen the scene or album.
+  if($('loading')&&(!$('utility')||!document.body.classList.contains('dream'))){
+   if(!observer){
+    observer=new MutationObserver(mountControls)
     observer.observe(document.body,{childList:true,attributeFilter:['class']})
    }
    return
   }
   observer?.disconnect()
   privacy();watch()
+ }
+ return function mounted(){
+  if(!open()||ready)return
   ready=true
   window.addEventListener('storage',e=>{
    if(open()&&(!e.key||[ownerKey,disabledKey,deviceKey].includes(e.key))){readSettings();refresh()}
   })
   window.addEventListener('pagehide',pause)
+  window.addEventListener('online',()=>{if(visible()&&allowed()&&visitor){send();replay()}})
   const resume=()=>{if(open()){readSettings();refresh()}}
   window.addEventListener('pageshow',resume)
   document.addEventListener('visibilitychange',()=>visible()?resume():pause())
+  document.addEventListener('prerenderingchange',resume)
   refresh()
+  mountControls()
  }
 }
-)({"url":"https://winter-letters-2026.winter-hgf899.workers.dev/collect","local":false,"proof":"e424a4687c321ac5902f67a3d12081aa37b558c1bfef231be961dfac01efd007"},now,end)}catch{return null}})()
+)({"url":"https://winter-letters-2026.winter-hgf899.workers.dev/collect","backup":"https://winter-letters-hgf899.pages.dev/collect","local":false,"proof":"e424a4687c321ac5902f67a3d12081aa37b558c1bfef231be961dfac01efd007"},now,end)}catch{return null}})()
  function finish(){
   if(closed)return
   closed=true
@@ -497,8 +587,9 @@ function setupVisits({url,proof,local},now,end){
   document.body.replaceChildren(app)
   const module=document.createElement('script')
   module.type='module';module.src=urls.js
-  if(beginVisits)module.addEventListener('load',beginVisits,{once:true})
   document.head.append(module)
+  // A visible visit can start even when the 3D bundle is slow or unavailable.
+  try{beginVisits?.()}catch{/* Optional analytics must not block the scene. */}
  }
  for(const type of ['focus','pageshow'])window.addEventListener(type,check)
  document.addEventListener('visibilitychange',check)
