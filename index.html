@@ -352,7 +352,8 @@ function setupVisits({url,backup='',proof,local},now,end){
  async function transmit(packet){
   const version=generation
   const eligible=()=>allowed()&&version===generation&&currentId()
-  async function request(target){
+  let accepted=false
+  async function request(target,keep=packet.seq===1||!packet.active){
    if(!eligible())return false
    const c=typeof AbortController==='function'?new AbortController():null
    if(c)inFlight.add(c)
@@ -360,31 +361,42 @@ function setupVisits({url,backup='',proof,local},now,end){
    try{
     const res=await Promise.race([
      fetch(target,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(packet),
-       keepalive:true,credentials:'omit',referrerPolicy:mirror?'origin':'no-referrer',redirect:'error',signal:c?.signal}),
+       ...(keep?{keepalive:true}:{}),credentials:'omit',referrerPolicy:mirror?'origin':'no-referrer',redirect:'error',signal:c?.signal}),
      new Promise(resolve=>{timeout=setTimeout(()=>{c?.abort();resolve(null)},6200)})
     ])
     if(res?.status!==204||!eligible())return false
-    preferred=target
+    if(!accepted){accepted=true;preferred=target}
     return true
-   }catch{return false}
+   }catch(error){
+    // Some embedded browsers reject keepalive even on a valid POST.
+    if(keep&&!accepted&&!c?.signal.aborted&&error?.name==='TypeError'&&eligible())
+     return request(target,false)
+    return false
+   }
    finally{clearTimeout(timeout);if(c)inFlight.delete(c)}
   }
   const other=targets.find(t=>t!==preferred)
   const first=request(preferred)
   if(!other)return first
+  function firstSuccess(a,b){
+   return new Promise(resolve=>{
+    let left=2
+    for(const task of [a,b])task.then(ok=>{if(ok||!--left)resolve(ok)})
+   })
+  }
+  // A WebView may freeze all timers immediately at pagehide. Start both
+  // delivery paths synchronously on entry and exit, sharing the packet.
+  if(packet.seq===1||!packet.active)return firstSuccess(first,request(other))
   let timer
   const result=await Promise.race([first,new Promise(resolve=>{
-   timer=setTimeout(()=>resolve(null),packet.active?1000:0)
+   timer=setTimeout(()=>resolve(null),1000)
   })])
   clearTimeout(timer)
   if(result||!eligible())return result
   const second=request(other)
   if(result===false)return second
   // A slow response may finish after the other path has started.
-  return new Promise(resolve=>{
-   let left=2
-   for(const task of [first,second])task.then(ok=>{if(ok||!--left)resolve(ok)})
-  })
+  return firstSuccess(first,second)
  }
  function replay(){
   if(!visitor||!allowed())return
