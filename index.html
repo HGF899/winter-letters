@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#091934">
+<title>冬夜来信 · Winter Letters</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Ctext y='32' font-size='33'%3E🎄%3C/text%3E%3C/svg%3E">
+  <script type="module" crossorigin src="./assets/index-z5dJObja.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BsIxke-Q.css">
+</head>
+<body data-scene="0">
+<main id="world">
+ <canvas id="sky" aria-label="雪夜里的互动圣诞树，拖动旋转，点礼盒拆礼物，点空白处放烟花"></canvas>
+ <div id="shade"></div><div id="globe"></div>
+ <div id="places" role="group" aria-label="小镇互动" hidden></div>
+ <div id="parcels" role="group" aria-label="树下的礼盒"></div>
+ <div id="portraits" aria-label="会动的相片"></div>
+ <div id="wish"><span id="script"></span><span class="wishText" id="blessing"></span></div>
+</main>
+<header>
+ <div class="brand"><i data-icon="snow"></i><div>冬夜来信<small>WINTER LETTERS</small></div></div>
+ <div class="tools">
+ <button id="addPhotos" title="添加照片或动图" aria-label="添加照片或动图"><i data-icon="image"></i><span>添加照片</span></button>
+ <button id="playShow" title="播放 45 秒圣诞演出" aria-label="播放圣诞演出"><i data-icon="play"></i><span>演出</span></button>
+ <button id="sound" title="播放音乐" aria-label="播放音乐" data-icon="music"></button>
+ <button id="hands" title="开启手势" aria-label="开启手势" data-icon="hand"></button>
+ <button id="edit" title="定制祝福" aria-label="定制祝福" data-icon="edit"></button>
+ <button id="screen" title="全屏" aria-label="全屏" data-icon="expand"></button>
+ </div>
+</header>
+<div id="festivalFX" aria-hidden="true"></div>
+<div id="clue" hidden><span></span><button aria-label="结束寻找" data-icon="close"></button></div>
+<div id="stampToast" role="status"></div>
+<section id="cam" hidden><video autoplay playsinline muted></video><button id="camOff" data-icon="close" aria-label="关闭摄像头"></button><div id="camHint"></div><small>张掌看相册 · 握拳回树<br>挥手翻页 · 捏合看大图</small></section>
+<div id="cine" hidden><div id="sceneCaption"></div><div id="progress"><div></div></div></div>
+<div id="message" role="status"></div>
+<footer>
+ <button class="side" id="mail"><span class="letterIcon"><b>✦</b></span><span>拆开来信</span></button>
+ <button id="unwrap" hidden aria-label="拆一份树下的礼物"><i data-icon="gift"></i><span>拆礼物</span><b id="giftCount">0/6</b></button>
+ <div class="middle">
+  <div id="tip"></div>
+  <nav aria-label="切换场景">
+   <button data-mode="0"><i data-icon="tree"></i>圣诞树</button>
+   <button data-mode="1"><i data-icon="orbit"></i>星轨相册</button>
+   <button data-mode="2"><i data-icon="heart"></i>心愿墙</button>
+   <button data-mode="3"><i data-icon="globe"></i>水晶球</button>
+  </nav>
+ </div>
+ <button id="explore" hidden aria-label="探索小镇，打开冬夜游园券"><i data-icon="map"></i><span>探索小镇</span><b id="visitCount">0/8</b></button>
+ <button id="album" class="side"><span class="mini"><img alt="" id="m1"><img alt="" id="m2"></span><span>全部照片</span></button>
+</footer>
+<dialog id="passbook" aria-labelledby="passTitle" class="townPanel">
+ <section>
+  <button data-close aria-label="收起游园券" data-icon="close"></button>
+  <small>WINTER TOWN　 ·　 ADMIT ONE</small>
+  <div class="passHeading"><h2 id="passTitle">冬夜游园券</h2><span id="tickets">0 / 8 枚印章</span></div>
+  <div id="arcades"></div>
+  <div class="punchline"></div>
+  <div class="secretHeading"><h3>藏在小镇里的彩蛋</h3><span>点图标找线索</span></div>
+  <div id="secrets"></div>
+  <button id="midnight"><i data-icon="stars"></i><span></span></button>
+  <p id="visitHelp">小游戏通关、找到彩蛋都能盖章。进度保存在本机。</p>
+ </section>
+</dialog>
+<dialog id="playroom" class="townPanel" aria-labelledby="gameTitle">
+ <section>
+  <div id="gameBar">
+   <button aria-label="回到游园券" id="backPass"><i data-icon="left"></i><span>游园券</span></button>
+   <h2 id="gameTitle"></h2>
+   <div><button id="gameSound" data-icon="music" aria-pressed="true" aria-label="关闭小游戏声音"></button><button data-close data-icon="close" aria-label="退出小游戏"></button></div>
+  </div>
+  <div id="gameHost"></div>
+  <div id="winBadge" role="status"></div>
+ </section>
+</dialog>
+<dialog class="panel" id="skyNote" aria-labelledby="wishTitle">
+ <button data-close aria-label="收起心愿" data-icon="close"></button>
+ <small>MAKE A WISH</small><h2 id="wishTitle">借一颗星星许愿</h2>
+ <form id="wishForm"><label>写下想送到夜空的话<input maxlength="24" id="wishInput" placeholder="愿明年的第一场雪，我们一起看" autocomplete="off"></label>
+ <p class="note">这句话只留在本机，点亮灯会时会再次出现。</p>
+ <div class="actions"><button type="button" id="wishSuggest">换个愿望</button><button class="gold" type="submit">放飞心愿灯</button></div>
+ </form>
+</dialog>
+<dialog id="detail" aria-label="动态照片">
+ <div class="detailBox">
+  <button data-close aria-label="关闭大图" data-icon="close"></button>
+  <button id="prev" aria-label="上一张" data-icon="left"></button>
+  <figure><div class="mount"><img id="moving" alt=""></div>
+    <figcaption><small id="num"></small><h2 id="name"></h2><p id="caption"></p></figcaption>
+  </figure>
+  <button id="next" aria-label="下一张" data-icon="right"></button>
+  <div id="film"></div>
+ </div>
+</dialog>
+<dialog class="panel" id="all">
+ <button data-close aria-label="关闭相册" data-icon="close"></button>
+ <small>THE WINTER COLLECTION</small><h2>冬日相册</h2><div id="grid"></div><button id="gridAdd" type="button">＋ 添加照片或动图</button>
+</dialog>
+<dialog class="panel" id="library" aria-labelledby="libTitle">
+ <button data-close aria-label="关闭照片管理" data-icon="close"></button>
+ <small>MY COLLECTION</small><h2 id="libTitle">我的照片</h2>
+ <input type="file" id="pics" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+ <button id="pick" type="button">
+  <i data-icon="image"></i><strong>选择照片或动图</strong>
+  <span>也可以把文件拖到这里</span>
+  <small>JPG · PNG · GIF · WebP　每张最多 15 MB</small>
+ </button>
+ <div id="libraryStatus" role="status"></div>
+ <div id="libActions"><span id="capacity"></span><button id="builtins" type="button">展示内置照片</button></div>
+ <div id="libraryGrid"></div>
+ <p class="note">照片仅保存在当前浏览器和本机地址中。树上有 8 个相框，可指定哪张放在最前面，其余照片在「全部照片」里。</p>
+ <button class="gold" id="returnTree">回到圣诞树</button>
+</dialog>
+<dialog class="panel" id="settings">
+ <button data-close aria-label="关闭设置" data-icon="close"></button>
+ <small>PERSONALIZE</small><h2>写给特别的你</h2>
+ <form id="custom">
+  <label>收信人<input id="to" maxlength="18" required></label>
+  <label>祝福<textarea id="greeting" rows="3" maxlength="120" required></textarea></label>
+  <label>落款<input id="from" maxlength="22" required></label>
+  <button id="manage" type="button">管理照片和动图　↗</button>
+  <button id="packageEdit" type="button">保存并制作礼物包　↗</button>
+  <p class="note">祝福和照片保存在此浏览器。恢复默认只重置祝福。</p>
+  <div class="actions"><button type="button" id="reset">恢复默认</button><button class="gold" type="submit">保存并预览</button></div>
+ </form>
+</dialog>
+<dialog id="letter" aria-label="圣诞来信">
+ <button data-close aria-label="收起信件" data-icon="close"></button>
+ <div class="paper">
+ <small>✧　DECEMBER 25　✧</small><div class="handwrite">Merry Christmas</div>
+ <h3 id="recipient"></h3><p id="bodytext"></p><p id="signature"></p>
+ <button id="fire">把心愿送上夜空　✧</button>
+ <button id="packageLetter"><i data-icon="send"></i> 制作离线礼物包</button>
+ </div>
+</dialog>
+<dialog id="surprise" aria-labelledby="rewardName" aria-describedby="rewardLine">
+ <section class="treasure">
+  <button data-close aria-label="收起礼物" data-icon="close"></button>
+  <small id="rewardTop"></small>
+  <div class="twinkles" aria-hidden="true"></div>
+  <div id="toyStage"><img id="toy" alt=""></div>
+  <h2 id="rewardName"></h2>
+  <p id="rewardLine"></p>
+  <div id="stamps" role="group" aria-label="收藏的圣诞礼物"></div>
+  <div class="giftActions">
+   <button id="saveCard"><i data-icon="save"></i>保存贺卡</button>
+   <button id="again" class="gold"></button>
+  </div>
+  <div id="giftStatus" role="status"></div>
+ </section>
+</dialog>
+<dialog id="package" class="panel" aria-labelledby="packTitle">
+ <button data-close aria-label="关闭礼物包" data-icon="close"></button>
+ <small>WINTER LETTERS</small><h2 id="packTitle">把这棵树送给朋友</h2>
+ <div id="enclosure"><strong id="packTo"></strong><p id="packGreeting"></p><p id="packFrom"></p></div>
+ <div id="packMine" hidden>
+  <label><input type="checkbox" id="includeMine"> 加入树上的自选照片 <span id="photoCount"></span></label>
+  <div id="packPhotos"></div>
+  <p class="note">勾选后会附上图中原文件和照片名称，可能包含拍摄地点等信息。</p>
+ </div>
+ <p class="note">包含来信、内置相册、礼盒和演出。只会下载到本机。朋友的 Windows 电脑需要装好 Node.js，解压后双击启动器即可。</p>
+ <div class="actions"><button id="revise">修改祝福</button><button id="downloadGift" class="gold">下载礼物包</button></div>
+ <p id="packStatus" role="status"></p>
+</dialog>
+<div id="loading"><div class="loadingStar">✧</div><span>正在点亮冬夜</span></div>
+</body></html>
