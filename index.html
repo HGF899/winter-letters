@@ -215,6 +215,243 @@ html[data-winter-ended],html[data-winter-ended] body{height:100%;overflow:hidden
  const farewell=document.getElementById('winterEnding').content
  let active=false,closed=false,timer,stylesheet,serverTime=0,sampledAt=0
  const now=()=>Math.max(Date.now(),serverTime+(performance.now()-sampledAt))
+ const beginVisits=(()=>{try{return (// Inlined only into a configured public build. All snapshots are cumulative,
+// so reordering and retrying one sequence cannot add a second visit.
+function setupVisits({url,proof,local},now,end){
+ const $=id=>document.getElementById(id)
+ const prefix='winter-letters-2026-'
+ const deviceKey=prefix+'visitor',disabledKey=prefix+'opt-out',ownerKey=prefix+'owner'
+ const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
+ const random=()=>hex(crypto.getRandomValues(new Uint8Array(16)))
+ const visible=()=>document.visibilityState==='visible'&&!document.prerendering
+ const gpc=()=>navigator.globalPrivacyControl===true||navigator.doNotTrack==='1'
+ let storage,invalidated=false,owner=false,disabled=false,checking=false,closed=false,ready=false
+ let session,visitor,seq=0,flags=0,shapes=0,elapsed=0,since=null
+ let beat,retry,flush,observer,updateUI=()=>{},pendingId=false,authVersion=0
+ const open=()=>!closed&&now()<end
+ const allowed=()=>open()&&ready&&storage&&!invalidated&&!checking&&!gpc()&&!disabled&&!owner
+ const inFlight=new Set()
+ function currentId(){
+  if(!visitor)return true
+  try{if(storage?.getItem(deviceKey)===visitor)return true}catch{}
+  invalidated=true;stop();updateUI()
+  return false
+ }
+ function readSettings(){
+  try{
+   storage=window.localStorage
+   owner=storage.getItem(ownerKey)==='1'
+   disabled=storage.getItem(disabledKey)==='1'
+   currentId()
+  }catch{storage=null}
+ }
+ function freezeClock(){
+  if(since!==null)elapsed+=performance.now()-since
+  since=null
+  clearInterval(beat)
+ }
+ function stop(){
+  freezeClock()
+  clearTimeout(flush);clearTimeout(retry)
+  for(const c of inFlight)c.abort()
+  inFlight.clear()
+ }
+ function refresh(){
+  if(!allowed())stop()
+  else if(visible())activate()
+  updateUI()
+ }
+ // The fragment never goes to the collection endpoint or the page server.
+ // Clear it synchronously before the main module or any sharing UI loads.
+ async function ownerLink(){
+  if(!location.hash.startsWith('#owner='))return
+  const token=new URLSearchParams(location.hash.slice(1)).get('owner')
+  const version=++authVersion
+  checking=true;stop()
+  try{
+   history.replaceState(history.state,'',location.pathname+location.search)
+   if(!open()||!proof)return
+   if(token==='off'){
+    owner=false
+    storage?.removeItem(ownerKey)
+   }else if(token){
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))
+    if(version!==authVersion||!open())return
+    if(hex(new Uint8Array(digest))===proof){
+     owner=true
+     storage?.setItem(ownerKey,'1')
+    }
+   }
+  }catch{owner=true}
+  finally{
+   if(authVersion===version){checking=false;refresh()}
+  }
+ }
+ function chooseId(){
+  if(!allowed())return
+  const id=storage.getItem(deviceKey)
+  if(!/^[0-9a-f]{32}$/.test(id||''))storage.setItem(deviceKey,random())
+ }
+ async function activate(){
+  if(!allowed()||!visible()||since!==null||pendingId)return
+  pendingId=true
+  try{
+   if(!visitor){
+    // Serialize two fresh tabs where Web Locks are available. Otherwise let
+    // concurrent writes settle and adopt the stored winner before sending.
+    if(navigator.locks?.request)await navigator.locks.request(deviceKey,chooseId)
+    else {chooseId();await new Promise(resolve=>setTimeout(resolve,65))}
+    if(!allowed()||!visible())return
+    visitor=storage.getItem(deviceKey)
+    if(!/^[0-9a-f]{32}$/.test(visitor||''))throw Error('storage unavailable')
+    session=random()
+   }
+   since=performance.now()
+   send()
+   beat=setInterval(()=>{if(!open())stop();else if(!visible())pause();else send()},25000)
+  }catch{storage=null;stop();updateUI()}
+  finally{pendingId=false}
+ }
+ function pause(){
+  if(since===null)return
+  freezeClock()
+  send()
+ }
+ function send(){
+  clearTimeout(flush);clearTimeout(retry)
+  if(!allowed()||!visitor||!currentId())return
+  const active=Number(since!==null&&visible())
+  const seconds=Math.max(0,Math.floor((elapsed+(since===null?0:performance.now()-since))/1000))
+  const packet={v:1,visitor,session,seq:++seq,seconds,active,flags,shapes}
+  async function deliver(attempt){
+   if(!allowed()||packet.seq!==seq||!currentId())return
+   const controller=new AbortController()
+   inFlight.add(controller)
+   const timeout=setTimeout(()=>controller.abort(),8500)
+   try{
+    const response=await fetch(url,{
+     method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(packet),
+     keepalive:true,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:controller.signal
+    })
+    if(response.ok||response.status<500&&![408,429].includes(response.status))return
+   }catch{/* Ignore blocked network requests. The experience works independently. */}
+   finally{clearTimeout(timeout);inFlight.delete(controller)}
+   if(allowed()&&packet.seq===seq&&attempt<2)
+    retry=setTimeout(()=>deliver(attempt+1),attempt?4200:1200)
+  }
+  deliver(0)
+ }
+ function record(bit,shape=0){
+  if(!allowed()||since===null||!visible())return
+  if((flags|bit)===flags&&(shapes|shape)===shapes)return
+  flags|=bit;shapes|=shape
+  clearTimeout(flush)
+  flush=setTimeout(send,320)
+ }
+ function watch(){
+  const dream=$('dreamLayer'),letter=$('letter'),gift=$('surprise'),play=$('skyPlay')
+  let art=dream.dataset.art
+  observer=new MutationObserver(changes=>{
+   for(const {target} of changes){
+    if(target===letter&&letter.open)record(2)
+    if(target===gift&&gift.open)record($('giftCount').textContent==='6/6'?9:1)
+    if(target===dream){
+     const current=dream.dataset.art
+     if(current!==art&&!dream.hidden&&play.getAttribute('aria-pressed')==='false')record(0,1<<Number(current))
+     art=current
+    }
+   }
+  })
+  observer.observe(dream,{attributeFilter:['data-art']})
+  for(const el of [letter,gift])observer.observe(el,{attributeFilter:['open']})
+  // Explicitly tapping the already selected sculpture is intentional too.
+  $('skyMenu').addEventListener('click',e=>{
+   const k=e.target.closest('[data-sculpt]')?.dataset.sculpt
+   if(k!==undefined&&k!=='7'&&dream.dataset.art===k)record(0,1<<Number(k))
+  })
+  const video=$('cam').querySelector('video')
+  video.addEventListener('playing',()=>{
+   if(!$('cam').hidden&&video.srcObject?.getVideoTracks().some(t=>t.readyState==='live'))record(4)
+  })
+ }
+ function privacy(){
+  const utility=$('utility')
+  const button=document.createElement('button')
+  button.id='visitPrivacy';button.type='button'
+  button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5Z"/><path d="m8.5 11.5 2.5 2.4 4.5-5"/></svg><span>隐私设置</span>'
+  utility.insertBefore(button,utility.querySelector('.tints'))
+  utility.style.maxHeight='calc(100% - 90px)';utility.style.overflowY='auto'
+  const panel=document.createElement('dialog')
+  panel.id='visitDialog';panel.className='panel';panel.setAttribute('aria-labelledby','visitTitle')
+  panel.style.cssText='width:min(92vw,436px);padding:28px;line-height:1.75'
+  panel.innerHTML='<h2 id="visitTitle" style="margin:0 0 14px">隐私设置</h2>'+
+   '<p style="color:#e0e9f9;font-size:14px">为了了解有多少朋友来过，页面会在此浏览器保存随机编号，统计访问次数、前台停留时间和体验过的互动。统计到北京时间 12 月 26 日零点结束。</p>'+
+   '<p style="color:#e0e9f9;font-size:14px;margin:10px 0 18px">统计不会上传照片、祝福文字或摄像头画面。关闭后立即停止发送，选择保存在此浏览器。</p>'+
+   '<button type="button" id="visitToggle" role="switch" aria-label="允许匿名统计" style="display:flex;align-items:center;gap:8px;width:100%;padding:12px;border:1px solid #efd79780;border-radius:11px">允许匿名统计'+
+   '<span style="margin-left:auto;font-size:13px"></span><i aria-hidden="true" style="width:34px;height:20px;padding:3px;border-radius:20px;display:flex"><b style="width:14px;height:14px;border-radius:50%;background:#08152b"></b></i></button>'+
+   '<p id="visitNote" role="status" style="font-size:13px;color:#c1d5ec;margin-top:8px"></p>'+
+   '<button type="button" class="gold" style="display:block;margin:16px auto 0;padding:9px 32px;border-radius:30px">完成</button>'
+  document.body.append(panel)
+  const toggle=$('visitToggle')
+  updateUI=()=>{
+   const why=gpc()?'遵循浏览器的隐私保护设置。':owner?'此浏览器已排除在访问统计之外。':
+    invalidated?'浏览器存储已更改，统计已暂停。刷新后重新读取设置。':
+    !storage?'无法保存设置，已暂停统计。':checking?'正在确认本机设置。':''
+   const on=!!allowed()
+   toggle.disabled=!!why;toggle.setAttribute('aria-checked',String(on))
+   toggle.querySelector('span').textContent=on?'已开启':'已关闭'
+   const track=toggle.querySelector('i')
+   track.style.background=on?'var(--gold)':'#8c9ebb'
+   track.style.justifyContent=on?'flex-end':'flex-start'
+   $('visitNote').textContent=why
+  }
+  toggle.onclick=()=>{
+   if(!storage||!open())return
+   disabled=!disabled
+   try{
+    if(disabled)storage.setItem(disabledKey,'1')
+    else storage.removeItem(disabledKey)
+   }catch{storage=null}
+   refresh()
+  }
+  button.onclick=()=>{utility.hidden=true;updateUI();panel.showModal()}
+  panel.querySelector('.gold').onclick=()=>panel.close()
+  panel.onclose=()=>{if(open())$('skyMore').focus()}
+ }
+ if(!local&&(location.protocol!=='https:'||/^(127\.|localhost\.?$|\[::1\]$)/.test(location.hostname)))return
+ if(open())readSettings()
+ ownerLink()
+ if(!open())return
+ window.addEventListener('hashchange',ownerLink)
+ window.addEventListener('winterclose',()=>{
+  closed=true;stop();observer?.disconnect()
+  window.removeEventListener('hashchange',ownerLink)
+ },{once:true})
+ return function mounted(){
+  if(!open())return
+  // Module "load" can precede the edition manifest's top-level await.
+  if(!$('utility')||!document.body.classList.contains('dream')){
+   if(!$('loading'))observer?.disconnect()
+   else if(!observer){
+    observer=new MutationObserver(mounted)
+    observer.observe(document.body,{childList:true,attributeFilter:['class']})
+   }
+   return
+  }
+  observer?.disconnect()
+  privacy();watch()
+  ready=true
+  window.addEventListener('storage',e=>{
+   if(open()&&(!e.key||[ownerKey,disabledKey,deviceKey].includes(e.key))){readSettings();refresh()}
+  })
+  window.addEventListener('pagehide',pause)
+  const resume=()=>{if(open()){readSettings();refresh()}}
+  window.addEventListener('pageshow',resume)
+  document.addEventListener('visibilitychange',()=>visible()?resume():pause())
+  refresh()
+ }
+}
+)({"url":"https://winter-letters-2026.winter-hgf899.workers.dev/collect","local":false,"proof":"e424a4687c321ac5902f67a3d12081aa37b558c1bfef231be961dfac01efd007"},now,end)}catch{return null}})()
  function finish(){
   if(closed)return
   closed=true
@@ -260,6 +497,7 @@ html[data-winter-ended],html[data-winter-ended] body{height:100%;overflow:hidden
   document.body.replaceChildren(app)
   const module=document.createElement('script')
   module.type='module';module.src=urls.js
+  if(beginVisits)module.addEventListener('load',beginVisits,{once:true})
   document.head.append(module)
  }
  for(const type of ['focus','pageshow'])window.addEventListener(type,check)
